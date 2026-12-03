@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# note — write to today's notes file in ~/notes and push it to GitHub.
+#   note "some text"   append a timestamped line
+#   note               open today's file in your editor
+#   note -l            show today's notes
+set -euo pipefail
+
+case "${1:-}" in help|-h|--help|-help)
+  cat <<'HELP'
+
+  HOW TO USE YOUR NOTES
+  =====================
+
+  Quick note (use the quotes!):
+      note "Call the dentist Friday"
+
+  Longer note:
+      note
+      ...type your note, then:
+         Ctrl + O, then Enter   = save
+         Ctrl + X               = close (it uploads by itself)
+
+  Read today's notes:
+      note -l
+
+  Bring notes up to date (after using GitHub's website
+  or another computer, or if the internet was down):
+      notes-sync
+
+  Read old notes:  https://github.com/OGRAi/notes
+
+  Stuck with a ">" on the screen?  Press Ctrl + C.
+
+  Google Tasks and Calendar:   task help   /   calendar help
+
+HELP
+  exit 0;;
+esac
+
+NOTES_DIR="${NOTES_DIR:-$HOME/notes}"
+EDITOR_CMD="${NOTES_EDITOR:-${EDITOR:-nano}}"
+cd "$NOTES_DIR"
+
+file="$(date +%Y/%m/%Y-%m-%d).md"
+mkdir -p "$(dirname "$file")"
+[ -f "$file" ] || printf '# %s\n\n' "$(date '+%A, %B %-d, %Y')" > "$file"
+
+if [ "${1:-}" = "-l" ]; then cat "$file"; exit 0; fi
+
+git pull -q --rebase 2>/dev/null || echo "note: couldn't pull (offline?), saving locally" >&2
+
+if [ $# -gt 0 ]; then
+  printf -- '- **%s** %s\n' "$(date +%H:%M)" "$*" >> "$file"
+else
+  $EDITOR_CMD "$file"
+fi
+
+git add "$file"
+if git diff --cached --quiet; then echo "note: nothing changed"; exit 0; fi
+git commit -qm "Note $(date '+%Y-%m-%d %H:%M')"
+git push -q 2>/dev/null && echo "Saved and pushed: $file" || echo "Saved locally: $file (push later with notes-sync)"

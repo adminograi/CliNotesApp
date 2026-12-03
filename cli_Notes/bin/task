@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""task — add to and check off your Google Tasks from the terminal."""
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".local/share/google-cli"))
+
+HELP = """
+  HOW TO USE GOOGLE TASKS
+  =======================
+
+  Add a task (use the quotes!):
+      task "Renew car registration"
+
+  Add a task with a due date (after the quotes):
+      task "Call the bank" friday
+      task "Pay water bill" tomorrow
+      task "Mom's birthday card" dec 20
+
+  See your tasks (they're numbered):
+      task list
+
+  Check one off (use its number from the list):
+      task done 3
+
+  Tasks also show up in the Google Tasks app on your phone and in Gmail.
+"""
+
+
+def friendly(d):
+    return d.strftime("%A, %B ") + str(d.day)
+
+
+def parse_due(words):
+    text = " ".join(words)
+    result = subprocess.run(["date", "-d", text, "+%Y-%m-%d"], capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit(
+            f'\n  Sorry, I didn\'t understand the date "{text}".\n'
+            '  Try something like: friday, tomorrow, next tuesday, dec 20\n'
+            "  Your task was NOT added.\n"
+        )
+    return date.fromisoformat(result.stdout.strip())
+
+
+def open_tasks(api):
+    items, page = [], None
+    while True:
+        resp = api.tasks().list(tasklist="@default", showCompleted=False,
+                                maxResults=100, pageToken=page).execute()
+        items += resp.get("items", [])
+        page = resp.get("nextPageToken")
+        if not page:
+            break
+    # Tasks with a due date first (soonest first), then the rest in Google's order.
+    return sorted(items, key=lambda t: (t.get("due") is None, t.get("due", ""), t.get("position", "")))
+
+
+def show_list(api):
+    items = open_tasks(api)
+    if not items:
+        print("\n  No tasks to do. Nice!\n")
+        return
+    print("\n  YOUR TASKS\n")
+    today = date.today()
+    for n, t in enumerate(items, 1):
+        line = f"  {n:>2}. {t['title']}"
+        if t.get("due"):
+            d = date.fromisoformat(t["due"][:10])
+            when = "TODAY" if d == today else ("OVERDUE " + friendly(d) if d < today else friendly(d))
+            line += f"   (due {when})"
+        print(line)
+    print('\n  To check one off:  task done <number>\n')
+
+
+def mark_done(api, args):
+    if not args or not args[0].isdigit():
+        sys.exit("\n  Which one? Use the number from 'task list', like:  task done 3\n")
+    items = open_tasks(api)
+    n = int(args[0])
+    if not 1 <= n <= len(items):
+        sys.exit(f"\n  There's no task number {n}. Run 'task list' to see the numbers.\n")
+    t = items[n - 1]
+    api.tasks().patch(tasklist="@default", task=t["id"], body={"status": "completed"}).execute()
+    print(f"\n  Done! Checked off: {t['title']}\n")
+
+
+def add(api, args):
+    title, due_words = args[0].strip(), args[1:]
+    if not title:
+        sys.exit("\n  The task was empty. Try:  task \"Call the bank\"\n")
+    body = {"title": title}
+    msg = f"\n  Added to Google Tasks: {title}"
+    if due_words:
+        d = parse_due(due_words)
+        body["due"] = d.isoformat() + "T00:00:00.000Z"
+        msg += f"\n  Due: {friendly(d)}"
+    api.tasks().insert(tasklist="@default", body=body).execute()
+    print(msg + "\n")
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0].lower() if args else ""
+    if cmd in ("", "help", "-h", "--help", "-help"):
+        print(HELP)
+        return
+    if cmd == "setup":
+        from google_login import get_credentials
+        get_credentials(force_sign_in=True)
+        return
+
+    from google_login import service
+    api = service("tasks", "v1")
+    if cmd in ("list", "-l"):
+        show_list(api)
+    elif cmd == "done":
+        mark_done(api, args[1:])
+    else:
+        add(api, args)
+
+
+if __name__ == "__main__":
+    main()

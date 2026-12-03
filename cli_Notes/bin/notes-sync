@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# notes-sync — pull remote changes and push any unpushed local notes.
+set -euo pipefail
+cd "${NOTES_DIR:-$HOME/notes}"
+git add -A
+git diff --cached --quiet || git commit -qm "Sync $(date '+%Y-%m-%d %H:%M')"
+git pull -q --rebase && git push -q && echo "Notes in sync."
